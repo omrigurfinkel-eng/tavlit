@@ -262,6 +262,14 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
 .sw { display: inline-block; width: 22px; border-radius: 3px; }
 .legend.ramp { align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .sw.ramp-ridge { flex: 1; height: 7px; border-radius: 0; background: linear-gradient(to left, #F7887F, #E0353A 50%, #8E0B12); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.search.coord { margin-top: 10px; }
+#coordInput { font-variant-numeric: tabular-nums; }
+#coordInput:not(:placeholder-shown) { direction: ltr; text-align: left; }
+.hint.err { color: var(--danger); }
+.pin.goto { width: 22px; height: 22px; border-radius: 50% 50% 50% 0; transform-origin: center; background: var(--ink); border: 2.5px solid #fff; rotate: -45deg; margin-bottom: 4px; }
+.pin.goto::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+.sp .ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; font-variant-numeric: tabular-nums; }
+.sp .sp-remove { margin-top: 8px; font-size: 13px; padding: 4px 10px; }
 .cursor-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--water); border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); }
 
 .toast {
@@ -340,6 +348,11 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
       <button type="submit">חיפוש</button>
     </form>
     <ul class="results" id="results"></ul>
+    <form class="search coord" id="coordForm">
+      <input type="search" id="coordInput" placeholder="נ״צ או אורך/רוחב" aria-label="קואורדינטות" autocomplete="off" spellcheck="false">
+      <button type="submit">הצג נקודה</button>
+    </form>
+    <p class="hint" id="coordHint">לדוגמה: 219500626900, או 219500 626900, או 31.7767, 35.2342</p>
     <div class="places" id="places"></div>
   </section>
 
@@ -1799,11 +1812,13 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
 
   // ---------- terrain analysis: ridges, spurs and computed channels ----------
   // Both are computed from the elevation model for the area on screen.
-  // Ridges: every cell is linked to its steepest-uphill neighbour and the "uphill flow" is
-  // accumulated; crests and spurs are where many uphill paths converge.
-  // Channels: the same thing downhill, after filling small pits in the elevation model,
-  // which finds drainage lines that are missing from the stream map.
-  const RIDGE_DETAIL = { low: { area: 0.4e6, tpi: 4 }, mid: { area: 0.05e6, tpi: 2 }, high: { area: 0.015e6, tpi: 1.2 } };
+  // Channels: after filling small pits, every cell drains to its steepest-downhill neighbour;
+  // where enough area drains through a cell, it is a channel.
+  // Ridges and spurs: they are the drainage divides — the lines that separate the areas
+  // draining into different channels. A divide that separates big valleys is a main ridge;
+  // one that only separates small gullies is a spur. Each line gets a strength from 1 (spur)
+  // to 3 (main ridge), and width and colour follow it.
+  const RIDGE_LEVELS = { low: [0.3e6, 1.5e6, 6e6], mid: [0.08e6, 0.5e6, 2.5e6], high: [0.03e6, 0.2e6, 1.2e6] };
   const CHANNEL_DETAIL = { low: { area: 0.6e6 }, mid: { area: 0.1e6 }, high: { area: 0.03e6 } };
   let gridCache = null;
   let ridgeKey = '', channelKey = '';
@@ -1814,17 +1829,18 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
     map.addSource('ridges', { type: 'geojson', data: empty });
     map.addSource('channels', { type: 'geojson', data: empty });
     const hidden = { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' };
-    const sWidth = (lo, mid, hi) => ['interpolate', ['linear'], ['get', 's'], 4, lo, 5, mid, 6.3, hi];
+    const rW = (lo, mid, hi) => ['interpolate', ['linear'], ['get', 's'], 1, lo, 2, mid, 3, hi];
+    const cW = (lo, mid, hi) => ['interpolate', ['linear'], ['get', 's'], 4, lo, 5, mid, 6.3, hi];
     map.addLayer({ id: 'ridges-casing', type: 'line', source: 'ridges', layout: hidden,
       paint: { 'line-color': 'rgba(255,255,255,0.8)',
-        'line-opacity': ['interpolate', ['linear'], ['get', 's'], 4.6, 0, 5.6, 0.8],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 11, sWidth(1.5, 3, 5), 15, sWidth(3, 5.5, 9)] } });
+        'line-opacity': ['interpolate', ['linear'], ['get', 's'], 1.4, 0, 2.4, 0.85],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, rW(1.6, 3.2, 5.5), 15, rW(3, 6, 10)] } });
     map.addLayer({ id: 'ridges-line', type: 'line', source: 'ridges', layout: hidden,
-      paint: { 'line-color': ['interpolate', ['linear'], ['get', 's'], 4, '#F7887F', 5, '#E0353A', 6.3, '#8E0B12'],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 11, sWidth(0.8, 1.7, 3.4), 15, sWidth(1.6, 3.2, 6.5)] } });
+      paint: { 'line-color': ['interpolate', ['linear'], ['get', 's'], 1, '#F26D66', 2, '#D3242C', 3, '#8A0A12'],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, rW(0.9, 1.9, 3.6), 15, rW(1.7, 3.4, 6.8)] } });
     map.addLayer({ id: 'channels-line', type: 'line', source: 'channels', layout: hidden,
       paint: { 'line-color': '#7FD3FF', 'line-opacity': 0.9,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 11, sWidth(0.6, 1, 2), 15, sWidth(1.2, 2, 3.6)] } });
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, cW(0.6, 1, 2), 15, cW(1.2, 2, 3.6)] } });
     map.addLayer({ id: 'channels-arrows', type: 'symbol', source: 'channels', minzoom: 12,
       layout: { visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': 130, 'icon-image': 'arrow-on-dark',
         'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.5, 16, 0.8],
@@ -1877,18 +1893,6 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
 
   const DX8 = [-1, 0, 1, -1, 1, -1, 0, 1], DY8 = [-1, -1, -1, 0, 0, 1, 1, 1];
   const DD8 = [Math.SQRT2, 1, Math.SQRT2, 1, 1, Math.SQRT2, 1, Math.SQRT2];
-
-  function sortAscending(V, N) { // counting sort of cell indices by value
-    let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i < N; i++) { if (V[i] < lo) lo = V[i]; if (V[i] > hi) hi = V[i]; }
-    const step = Math.max(1e-4, (hi - lo) / 600000);
-    const nb = Math.floor((hi - lo) / step) + 1;
-    const counts = new Uint32Array(nb + 1), bucket = new Uint32Array(N), order = new Uint32Array(N);
-    for (let i = 0; i < N; i++) { const q = Math.floor((V[i] - lo) / step); bucket[i] = q; counts[q + 1]++; }
-    for (let q = 0; q < nb; q++) counts[q + 1] += counts[q];
-    for (let i = 0; i < N; i++) order[counts[bucket[i]]++] = i;
-    return order;
-  }
 
   function traceChains(sel, rec, N, minLen) {
     const donors = new Uint8Array(N), seen = new Uint8Array(N), chains = [];
@@ -1957,46 +1961,12 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
     };
   }
 
-  function computeRidges(g, detail) {
-    const { Z, W, H, N } = g;
-    const rec = new Int32Array(N).fill(-1);
-    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
-      const i = y * W + x, z = Z[i];
-      let best = 0, bi = -1;
-      for (let k = 0; k < 8; k++) { const j = (y + DY8[k]) * W + x + DX8[k]; const s = (Z[j] - z) / DD8[k]; if (s > best) { best = s; bi = j; } }
-      rec[i] = bi;
-    }
-    const order = sortAscending(Z, N);
-    const acc = new Float32Array(N).fill(1), len = new Float32Array(N).fill(1);
-    for (let k = 0; k < N; k++) {
-      const i = order[k], r = rec[i];
-      if (r >= 0) { acc[r] += acc[i]; if (len[i] + 1 > len[r]) len[r] = len[i] + 1; }
-    }
-    const th = RIDGE_DETAIL[detail], tpi = tpiFn(g);
-    const minCells = Math.max(10, th.area / g.cellArea);
-    const sel = new Uint8Array(N);
-    for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) {
-      const i = y * W + x;
-      if (acc[i] >= minCells && acc[i] >= 3 * len[i] && tpi(x, y) >= th.tpi) sel[i] = 1;
-    }
-    // close gaps: where a spur stops (often at a saddle or a flat shoulder), follow it uphill
-    // and keep the path if it reaches another ridge line within ~50 cells
-    for (let i = 0; i < N; i++) {
-      if (sel[i] !== 1 || rec[i] < 0 || sel[rec[i]]) continue;
-      const path = [];
-      let j = rec[i];
-      while (j >= 0 && !sel[j] && path.length < 50) { path.push(j); j = rec[j]; }
-      if (j >= 0 && sel[j]) path.forEach((p) => { sel[p] = 2; });
-    }
-    const S = new Float32Array(N);
-    for (let i = 0; i < N; i++) S[i] = Math.log10(acc[i] * g.cellArea);
-    return chainsToFeatures(traceChains(sel, rec, N, 4), S, g, 6);
-  }
-
-  function priorityFlood(Z, W, H) { // fills pits so water can always find a way out
-    const N = W * H, F = new Float64Array(N), closed = new Uint8Array(N);
+  // fills pits so water can always find a way out; also returns the cells in the order they
+  // were reached, which is from low to high (every cell comes after the cell it drains to)
+  function priorityFlood(Z, W, H) {
+    const N = W * H, F = new Float64Array(N), closed = new Uint8Array(N), order = new Uint32Array(N);
     const hi = new Int32Array(N), hk = new Float64Array(N);
-    let n = 0;
+    let n = 0, popped = 0;
     const push = (i, k) => {
       let p = n++;
       while (p > 0) { const q = (p - 1) >> 1; if (hk[q] <= k) break; hi[p] = hi[q]; hk[p] = hk[q]; p = q; }
@@ -2022,6 +1992,7 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
     for (let y = 0; y < H; y++) for (const x of [0, W - 1]) { const i = y * W + x; if (!closed[i]) { closed[i] = 1; F[i] = Z[i]; push(i, F[i]); } }
     while (n > 0) {
       const c = pop(), fc = F[c], x = c % W, y = (c / W) | 0;
+      order[popped++] = c;
       for (let k = 0; k < 8; k++) {
         const xx = x + DX8[k], yy = y + DY8[k];
         if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
@@ -2032,12 +2003,14 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
         push(j, F[j]);
       }
     }
-    return F;
+    return { F, order };
   }
 
-  function computeChannels(g, detail) {
+  // drainage directions and drainage area, shared by channels and ridges (cached per area)
+  function hydro(g) {
+    if (g.hydro) return g.hydro;
     const { Z, W, H, N } = g;
-    const F = priorityFlood(Z, W, H);
+    const { F, order } = priorityFlood(Z, W, H);
     const rec = new Int32Array(N).fill(-1);
     for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
       const i = y * W + x, f = F[i];
@@ -2045,12 +2018,18 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
       for (let k = 0; k < 8; k++) { const j = (y + DY8[k]) * W + x + DX8[k]; const s = (f - F[j]) / DD8[k]; if (s > best) { best = s; bi = j; } }
       rec[i] = bi;
     }
-    const order = sortAscending(F, N);
     const acc = new Float32Array(N).fill(1), len = new Float32Array(N).fill(1);
     for (let k = N - 1; k >= 0; k--) {
       const i = order[k], r = rec[i];
       if (r >= 0) { acc[r] += acc[i]; if (len[i] + 1 > len[r]) len[r] = len[i] + 1; }
     }
+    g.hydro = { F, rec, order, acc, len };
+    return g.hydro;
+  }
+
+  function computeChannels(g, detail) {
+    const { Z, W, H, N } = g;
+    const { F, rec, acc, len } = hydro(g);
     const minCells = Math.max(15, CHANNEL_DETAIL[detail].area / g.cellArea);
     const sel = new Uint8Array(N);
     for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) {
@@ -2061,6 +2040,163 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
     const S = new Float32Array(N);
     for (let i = 0; i < N; i++) S[i] = Math.log10(acc[i] * g.cellArea);
     return chainsToFeatures(traceChains(sel, rec, N, 5), S, g, 6);
+  }
+
+  // Zhang–Suen thinning: turns the divide band into a one-cell-wide line
+  function thin(M, W, H) {
+    const del = [];
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let pass = 0; pass < 2; pass++) {
+        del.length = 0;
+        for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+          const i = y * W + x;
+          if (!M[i]) continue;
+          const p2 = M[i - W], p3 = M[i - W + 1], p4 = M[i + 1], p5 = M[i + W + 1];
+          const p6 = M[i + W], p7 = M[i + W - 1], p8 = M[i - 1], p9 = M[i - W - 1];
+          const b = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+          if (b < 2 || b > 6) continue;
+          const a = (!p2 && p3) + (!p3 && p4) + (!p4 && p5) + (!p5 && p6) + (!p6 && p7) + (!p7 && p8) + (!p8 && p9) + (!p9 && p2);
+          if (a !== 1) continue;
+          if (pass === 0 ? (p2 && p4 && p6) || (p4 && p6 && p8) : (p2 && p4 && p8) || (p2 && p6 && p8)) continue;
+          del.push(i);
+        }
+        if (del.length) { changed = true; for (const i of del) M[i] = 0; }
+      }
+    }
+  }
+
+  // one-cell-wide lines → polylines between end points and junctions
+  function traceSkeleton(M, W, H, minLen) {
+    const N = W * H, deg = new Uint8Array(N), seen = new Uint8Array(N), lines = [];
+    const OFF = [-W - 1, -W, -W + 1, -1, 1, W - 1, W, W + 1];
+    const nbrs = (i) => OFF.map((o) => i + o).filter((j) => M[j]);
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (M[i]) deg[i] = nbrs(i).length; }
+    const isNode = (i) => deg[i] !== 2;
+    const pairDone = new Set();
+    const walk = (start, first) => {
+      const path = [start, first];
+      let prev = start, cur = first;
+      while (!isNode(cur)) {
+        seen[cur] = 1;
+        const next = nbrs(cur).find((j) => j !== prev && !(seen[j] && !isNode(j)) && path.indexOf(j) === -1);
+        if (next === undefined) break;
+        path.push(next); prev = cur; cur = next;
+      }
+      return path;
+    };
+    for (let i = 0; i < N; i++) {
+      if (!M[i] || !isNode(i) || deg[i] === 0) continue;
+      for (const j of nbrs(i)) {
+        if (isNode(j)) {
+          const key = i < j ? i + ':' + j : j + ':' + i;
+          // two neighbouring junctions: keep the tiny link, but drop stray two-cell specks
+          if (!pairDone.has(key) && deg[i] >= 3 && deg[j] >= 3) { pairDone.add(key); lines.push([i, j]); }
+          continue;
+        }
+        if (seen[j]) continue;
+        const path = walk(i, j);
+        const end = path[path.length - 1];
+        const dangling = deg[i] === 1 || deg[end] === 1;
+        if (!dangling || path.length >= minLen) lines.push(path);
+      }
+    }
+    for (let i = 0; i < N; i++) { // closed loops without any junction
+      if (!M[i] || seen[i] || isNode(i)) continue;
+      const nb = nbrs(i);
+      const path = walk(i, nb[0]);
+      if (path.length >= minLen) lines.push(path);
+    }
+    return lines;
+  }
+
+  function computeRidges(g, detail) {
+    const { Z, W, H, N } = g;
+    const { rec, order, acc } = hydro(g);
+    const tpi = tpiFn(g);
+    const levels = RIDGE_LEVELS[detail];
+    const strength = new Uint8Array(N);
+    const ch = new Uint8Array(N), cnt = new Uint8Array(N), lab = new Int32Array(N), mark = new Uint8Array(N);
+    const B = 6; // ignore a thin band at the edge of the computed area
+    const rx = (i) => (rec[i] >= 0 ? (rec[i] % W) - (i % W) : 0);
+    const ry = (i) => (rec[i] >= 0 ? Math.floor(rec[i] / W) - Math.floor(i / W) : 0);
+    for (const area of levels) {
+      const minCells = area / g.cellArea;
+      for (let i = 0; i < N; i++) ch[i] = acc[i] >= minCells ? 1 : 0;
+      cnt.fill(0); lab.fill(0); mark.fill(0);
+      for (let i = 0; i < N; i++) if (ch[i]) { const r = rec[i]; if (r >= 0 && ch[r] && cnt[r] < 255) cnt[r]++; }
+      // every channel stretch between junctions gets its own id (upstream → downstream)
+      let next = 1;
+      for (let k = N - 1; k >= 0; k--) {
+        const i = order[k];
+        if (!ch[i]) continue;
+        if (cnt[i] !== 1) lab[i] = next++;
+        const r = rec[i];
+        if (r >= 0 && ch[r] && cnt[r] === 1) lab[r] = lab[i];
+      }
+      // every other cell takes the id of the channel stretch it drains into (downstream → upstream)
+      for (let k = 0; k < N; k++) {
+        const i = order[k];
+        if (ch[i]) continue;
+        const r = rec[i];
+        lab[i] = r >= 0 ? lab[r] : next++;
+      }
+      // a divide: neighbours that drain to different stretches, with water flowing away
+      // from the line on both sides (this rejects boundaries that just run down a slope)
+      for (let y = B; y < H - B; y++) for (let x = B; x < W - B; x++) {
+        const i = y * W + x;
+        for (const [dx, dy] of [[1, 0], [0, 1]]) {
+          const j = i + dy * W + dx;
+          if (lab[i] === lab[j]) continue;
+          if (rx(i) * dx + ry(i) * dy >= 0) continue;
+          if (rx(j) * -dx + ry(j) * -dy >= 0) continue;
+          mark[Z[i] >= Z[j] ? i : j] = 1;
+        }
+      }
+      for (let i = 0; i < N; i++) if (mark[i]) strength[i]++;
+    }
+    const M = new Uint8Array(N);
+    for (let y = B; y < H - B; y++) for (let x = B; x < W - B; x++) {
+      const i = y * W + x;
+      if (strength[i] && tpi(x, y) >= (strength[i] >= 2 ? 0 : 0.8)) M[i] = 1;
+    }
+    // bridge short gaps (a few cells) along the lines: morphological closing, then thinning
+    const R = 2;
+    const D = new Uint8Array(N), M2 = new Uint8Array(N);
+    for (let y = R; y < H - R; y++) for (let x = R; x < W - R; x++) {
+      let on = 0;
+      for (let dy = -R; dy <= R && !on; dy++) for (let dx = -R; dx <= R; dx++) if (M[(y + dy) * W + x + dx]) { on = 1; break; }
+      D[y * W + x] = on;
+    }
+    for (let y = R; y < H - R; y++) for (let x = R; x < W - R; x++) {
+      const i = y * W + x;
+      if (M[i]) { M2[i] = 1; continue; }
+      let all = 1;
+      for (let dy = -R; dy <= R && all; dy++) for (let dx = -R; dx <= R; dx++) if (!D[(y + dy) * W + x + dx]) { all = 0; break; }
+      if (all) {
+        M2[i] = 1;
+        let m = 0;
+        for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) m = Math.max(m, strength[(y + dy) * W + x + dx]);
+        strength[i] = Math.max(1, m);
+      }
+    }
+    thin(M2, W, H);
+    const lines = traceSkeleton(M2, W, H, 8);
+    // strength along each line, smoothed so width and colour change gradually
+    const S = new Float32Array(N);
+    for (const line of lines) {
+      const v = line.map((i) => {
+        let m = strength[i];
+        if (!m) for (const o of [-1, 1, -W, W]) m = Math.max(m, strength[i + o]);
+        return Math.max(1, m);
+      });
+      line.forEach((i, k) => {
+        let sum = 0, n = 0;
+        for (let m = Math.max(0, k - 4); m <= Math.min(v.length - 1, k + 4); m++) { sum += v[m]; n++; }
+        S[i] = sum / n;
+      });
+    }
+    return chainsToFeatures(lines, S, g, 4);
   }
 
   async function runAnalysis(force) {
@@ -2123,6 +2259,98 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
   $('channelDetail').addEventListener('change', () => runAnalysis(false));
   let analysisTimer;
   map.on('moveend', () => { clearTimeout(analysisTimer); analysisTimer = setTimeout(() => runAnalysis(false), 700); });
+
+  // ---------- go to coordinates ----------
+  // Accepts: 12-digit Israel grid reference (6 east + 6 north), two ITM numbers,
+  // decimal latitude/longitude in either order, or degrees–minutes–seconds.
+  const isLat = (v) => v >= 29 && v <= 33.9, isLng = (v) => v >= 34 && v <= 36.6;
+  const isE = (v) => v >= 100000 && v < 300000, isN = (v) => v >= 300000 && v < 850000;
+  let gotoMarker = null;
+
+  function parseCoordinates(text) {
+    const t = text.trim().replace(/[״″]/g, '"').replace(/[׳′’]/g, "'");
+    if (!t) return null;
+    const isDms = /[°º'"]/.test(t);
+    // Israel grid: no decimal point, no degree marks, and exactly 12 digits in total
+    const digits = t.replace(/\D/g, '');
+    if (!isDms && !/\d\.\d/.test(t) && digits.length === 12) {
+      let a = Number(digits.slice(0, 6)), b = Number(digits.slice(6));
+      if (isE(b) && isN(a)) [a, b] = [b, a];
+      if (!isE(a) || !isN(b)) return { error: 'המספרים לא נראים כמו נ״צ ברשת ישראל. מזרח (X) מתחיל בדרך כלל ב־1 או 2, וצפון (Y) ב־3 עד 8.' };
+      const [lng, lat] = fromITM(a, b);
+      return { lng, lat };
+    }
+    const nums = (t.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+    let p, q;
+    if (isDms && (nums.length === 6 || nums.length === 4)) {
+      const k = nums.length / 2;
+      const dms = (arr) => arr[0] + arr[1] / 60 + (k === 3 ? arr[2] / 3600 : 0);
+      p = dms(nums.slice(0, k)); q = dms(nums.slice(k));
+    } else if (nums.length === 2) {
+      [p, q] = nums;
+      if (p >= 100000 || q >= 100000) {
+        let a = p, b = q;
+        if (isE(b) && isN(a)) [a, b] = [b, a];
+        if (!isE(a) || !isN(b)) return { error: 'המספרים לא נראים כמו קואורדינטות ברשת ישראל.' };
+        const [lng, lat] = fromITM(a, b);
+        return { lng, lat };
+      }
+    } else {
+      return { error: 'לא הצלחתי לקרוא את הקואורדינטות. נסו לפי אחת הדוגמאות.' };
+    }
+    if (isLat(p) && isLng(q)) return { lat: p, lng: q };
+    if (isLat(q) && isLng(p)) return { lat: q, lng: p };
+    return { error: 'הנקודה לא נמצאת בישראל או שהמספרים לא תקינים.' };
+  }
+
+  function showGotoPoint(lng, lat) {
+    const [x, y] = toITM(lng, lat);
+    const X = Math.round(x), Y = Math.round(y);
+    if (gotoMarker) gotoMarker.remove();
+    const el = document.createElement('div');
+    el.className = 'pin goto';
+    el.setAttribute('aria-label', 'נקודת ציון');
+    const html = `<div class="sp">
+      <h3>נקודת ציון</h3>
+      <p>12 ספרות: <b class="ltr">${X}${Y}</b></p>
+      <p>רשת ישראל: <b class="ltr">${X} / ${Y}</b></p>
+      <p>אורך/רוחב: <b class="ltr">${lat.toFixed(5)}, ${lng.toFixed(5)}</b></p>
+      <p>גובה: <b class="goto-elev">…</b></p>
+      <button type="button" class="sp-remove">הסרת הסימון</button>
+    </div>`;
+    const popup = new maplibregl.Popup({ maxWidth: '260px', className: 'stream-popup', offset: 18 }).setHTML(html);
+    popup.on('open', () => {
+      const root = popup.getElement();
+      const btn = root && root.querySelector('.sp-remove');
+      if (btn) btn.onclick = () => { if (gotoMarker) { gotoMarker.remove(); gotoMarker = null; } };
+      elevationAt(lng, lat).then((h) => {
+        const e = root && root.querySelector('.goto-elev');
+        if (e) e.textContent = fmt.format(h) + ' מ׳';
+      }).catch(() => {
+        const e = root && root.querySelector('.goto-elev');
+        if (e) e.textContent = 'לא זמין';
+      });
+    });
+    gotoMarker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).setPopup(popup).addTo(map);
+    const opts = { center: [lng, lat], zoom: Math.max(map.getZoom(), 14) };
+    if (reduceMotion) map.jumpTo(opts); else map.flyTo({ ...opts, duration: 2000, essential: true });
+    map.once('moveend', () => { if (gotoMarker && !popup.isOpen()) gotoMarker.togglePopup(); });
+    updateStatus({ lng, lat });
+    closeSheetOnMobile();
+  }
+
+  $('coordForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const r = parseCoordinates($('coordInput').value);
+    if (!r) return;
+    if (r.error) { $('coordHint').textContent = r.error; $('coordHint').classList.add('err'); return; }
+    const [[w, s], [ea, n]] = ISRAEL_BOUNDS;
+    if (r.lng < w || r.lng > ea || r.lat < s || r.lat > n) { $('coordHint').textContent = 'הנקודה מחוץ לתחום המפה.'; $('coordHint').classList.add('err'); return; }
+    $('coordHint').classList.remove('err');
+    $('coordHint').textContent = COORD_HINT;
+    showGotoPoint(r.lng, r.lat);
+  });
+  const COORD_HINT = 'לדוגמה: 219500626900, או 219500 626900, או 31.7767, 35.2342';
 
   // ---------- map ready ----------
   map.on('load', () => {
