@@ -266,8 +266,8 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
 #coordInput { font-variant-numeric: tabular-nums; }
 #coordInput:not(:placeholder-shown) { direction: ltr; text-align: left; }
 .hint.err { color: var(--danger); }
-.pin.goto { width: 22px; height: 22px; border-radius: 50% 50% 50% 0; transform-origin: center; background: var(--ink); border: 2.5px solid #fff; rotate: -45deg; margin-bottom: 4px; }
-.pin.goto::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+.pin.goto { width: 28px; height: 28px; border-radius: 50% 50% 50% 0; background: #E8590C; border: 2.5px solid #fff; rotate: -45deg; margin-bottom: 6px; cursor: pointer; }
+.pin.goto span { rotate: 45deg; color: #fff; font-size: 12px; font-weight: 700; }
 .sp .ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; font-variant-numeric: tabular-nums; }
 .sp .sp-remove { margin-top: 8px; font-size: 13px; padding: 4px 10px; }
 .cursor-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--water); border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.3); }
@@ -349,10 +349,12 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
     </form>
     <ul class="results" id="results"></ul>
     <form class="search coord" id="coordForm">
-      <input type="search" id="coordInput" placeholder="נ״צ או אורך/רוחב" aria-label="קואורדינטות" autocomplete="off" spellcheck="false">
+      <input type="search" id="coordInput" placeholder="נ״צ: רשת ישראל, UTM או אורך/רוחב" aria-label="קואורדינטות" autocomplete="off" spellcheck="false">
       <button type="submit">הצג נקודה</button>
     </form>
-    <p class="hint" id="coordHint">לדוגמה: 219500626900, או 219500 626900, או 31.7767, 35.2342</p>
+    <p class="hint" id="coordHint">אפשר רשת ישראל (219500 626900), UTM (729443 3623604) או אורך/רוחב (31.7767, 35.2342).</p>
+    <p class="hint">לחיצה ארוכה על המפה (במחשב: קליק ימני) משאירה סימון בנקודה.</p>
+    <div class="btns" style="margin-top:6px"><button type="button" id="btnClearPins" hidden>ניקוי כל הסימונים</button></div>
     <div class="places" id="places"></div>
   </section>
 
@@ -537,6 +539,9 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
   proj4.defs('EPSG:2039', '+proj=tmerc +lat_0=31.7343936111111 +lon_0=35.2045169444444 +k=1.0000067 +x_0=219529.584 +y_0=626907.39 +ellps=GRS80 +towgs84=-24.0024,-17.1032,-17.8444,-0.33077,-1.85269,1.66969,5.4248 +units=m +no_defs');
   const toITM = (lng, lat) => proj4('EPSG:4326', 'EPSG:2039', [lng, lat]);
   const fromITM = (x, y) => proj4('EPSG:2039', 'EPSG:4326', [x, y]);
+  proj4.defs('EPSG:32636', '+proj=utm +zone=36 +datum=WGS84 +units=m +no_defs');
+  const toUTM = (lng, lat) => proj4('EPSG:4326', 'EPSG:32636', [lng, lat]);
+  const fromUTM = (e, n) => proj4('EPSG:32636', 'EPSG:4326', [e, n]);
 
   let toastTimer;
   function toast(msg, ms = 3200) {
@@ -877,7 +882,9 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
   async function updateStatus(lngLat) {
     const seq = ++statusSeq;
     const [x, y] = toITM(lngLat.lng, lngLat.lat);
+    const [ue, un] = toUTM(lngLat.lng, lngLat.lat);
     const base = `<b>רשת ישראל:</b> <span class="ltr">${Math.round(x)} / ${Math.round(y)}</span><br>` +
+      `<b>UTM:</b> <span class="ltr">${Math.round(ue)} / ${Math.round(un)}</span><br>` +
       `<b>אורך/רוחב:</b> <span class="ltr">${lngLat.lat.toFixed(5)}, ${lngLat.lng.toFixed(5)}</span>`;
     status.pos.innerHTML = base + '<br><b>גובה:</b> …';
     try {
@@ -1168,6 +1175,7 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
   $('btnProfileClear').addEventListener('click', clearProfile);
 
   map.on('click', async (e) => {
+    if (window.longPressJustHappened && window.longPressJustHappened()) return;
     updateStatus(e.lngLat);
     if (!profileMode) return;
     const p = [e.lngLat.lng, e.lngLat.lat];
@@ -1530,6 +1538,7 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
   }
 
   map.on('click', (e) => {
+    if (window.longPressJustHappened && window.longPressJustHappened()) return;
     if (!$('tStreams').checked || profileMode || anchorMode || losMode || !map.getLayer('streams-line')) return;
     const p = e.point, tol = 12;
     const hits = map.queryRenderedFeatures([[p.x - tol, p.y - tol], [p.x + tol, p.y + tol]], { layers: ['streams-line'] });
@@ -1622,7 +1631,7 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
   ['losH1', 'losH2'].forEach((id) => $(id).addEventListener('change', () => { if (losPts.length === 2) computeLos(); }));
 
   map.on('click', (e) => {
-    if (!losMode) return;
+    if (!losMode || (window.longPressJustHappened && window.longPressJustHappened())) return;
     const i = losPts.length;
     const p = [e.lngLat.lng, e.lngLat.lat];
     losPts.push(p);
@@ -2260,25 +2269,45 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
   let analysisTimer;
   map.on('moveend', () => { clearTimeout(analysisTimer); analysisTimer = setTimeout(() => runAnalysis(false), 700); });
 
-  // ---------- go to coordinates ----------
-  // Accepts: 12-digit Israel grid reference (6 east + 6 north), two ITM numbers,
-  // decimal latitude/longitude in either order, or degrees–minutes–seconds.
+  // ---------- go to coordinates & pins ----------
+  // Accepts: Israel grid (ITM) as 12 digits or two numbers, UTM zone 36N (6-digit east +
+  // 7-digit north, as used by GPS devices and many coordinate tables), decimal
+  // latitude/longitude in either order, or degrees–minutes–seconds.
+  // A long press (or right-click) on the map drops a pin as well.
   const isLat = (v) => v >= 29 && v <= 33.9, isLng = (v) => v >= 34 && v <= 36.6;
   const isE = (v) => v >= 100000 && v < 300000, isN = (v) => v >= 300000 && v < 850000;
-  let gotoMarker = null;
+  const isUE = (v) => v >= 550000 && v < 850000, isUN = (v) => v >= 3200000 && v < 3800000;
+  let pins = [];
+  let pinCount = 0;
 
   function parseCoordinates(text) {
     const t = text.trim().replace(/[״″]/g, '"').replace(/[׳′’]/g, "'");
     if (!t) return null;
     const isDms = /[°º'"]/.test(t);
-    // Israel grid: no decimal point, no degree marks, and exactly 12 digits in total
+    const hasDecimal = /\d\.\d/.test(t);
     const digits = t.replace(/\D/g, '');
-    if (!isDms && !/\d\.\d/.test(t) && digits.length === 12) {
-      let a = Number(digits.slice(0, 6)), b = Number(digits.slice(6));
+    const fromPair = (a, b) => {
+      // UTM 36N: one 7-digit number starting with 3 (north), one 6-digit (east)
+      if (isUN(a) && isUE(b)) [a, b] = [b, a];
+      if (isUE(a) && isUN(b)) { const [lng, lat] = fromUTM(a, b); return { lng, lat, sys: 'utm' }; }
       if (isE(b) && isN(a)) [a, b] = [b, a];
-      if (!isE(a) || !isN(b)) return { error: 'המספרים לא נראים כמו נ״צ ברשת ישראל. מזרח (X) מתחיל בדרך כלל ב־1 או 2, וצפון (Y) ב־3 עד 8.' };
-      const [lng, lat] = fromITM(a, b);
-      return { lng, lat };
+      if (isE(a) && isN(b)) { const [lng, lat] = fromITM(a, b); return { lng, lat, sys: 'itm' }; }
+      return null;
+    };
+    if (!isDms && !hasDecimal) {
+      const nums = (t.match(/\d+/g) || []).map(Number);
+      if (nums.length === 2 && (nums[0] >= 100000 || nums[1] >= 100000)) {
+        return fromPair(nums[0], nums[1]) || { error: 'המספרים לא נראים כמו רשת ישראל או UTM. ברשת ישראל יש 6+6 ספרות, וב־UTM יש 6 ספרות מזרח ו־7 ספרות צפון (מתחיל ב־3).' };
+      }
+      if (nums.length === 1 && digits.length === 12) {
+        return fromPair(Number(digits.slice(0, 6)), Number(digits.slice(6)))
+          || { error: 'המספרים לא נראים כמו נ״צ ברשת ישראל. מזרח (X) מתחיל בדרך כלל ב־1 או 2, וצפון (Y) ב־3 עד 8.' };
+      }
+      if (nums.length === 1 && digits.length === 13) {
+        return fromPair(Number(digits.slice(0, 6)), Number(digits.slice(6)))
+          || fromPair(Number(digits.slice(0, 7)), Number(digits.slice(7)))
+          || { error: 'לא זיהיתי את המספר כ־UTM. הזינו את המזרח (6 ספרות) ואת הצפון (7 ספרות) עם רווח ביניהם.' };
+      }
     }
     const nums = (t.match(/\d+(?:\.\d+)?/g) || []).map(Number);
     let p, q;
@@ -2288,57 +2317,59 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
       p = dms(nums.slice(0, k)); q = dms(nums.slice(k));
     } else if (nums.length === 2) {
       [p, q] = nums;
-      if (p >= 100000 || q >= 100000) {
-        let a = p, b = q;
-        if (isE(b) && isN(a)) [a, b] = [b, a];
-        if (!isE(a) || !isN(b)) return { error: 'המספרים לא נראים כמו קואורדינטות ברשת ישראל.' };
-        const [lng, lat] = fromITM(a, b);
-        return { lng, lat };
-      }
     } else {
       return { error: 'לא הצלחתי לקרוא את הקואורדינטות. נסו לפי אחת הדוגמאות.' };
     }
-    if (isLat(p) && isLng(q)) return { lat: p, lng: q };
-    if (isLat(q) && isLng(p)) return { lat: q, lng: p };
+    if (isLat(p) && isLng(q)) return { lat: p, lng: q, sys: 'wgs' };
+    if (isLat(q) && isLng(p)) return { lat: q, lng: p, sys: 'wgs' };
     return { error: 'הנקודה לא נמצאת בישראל או שהמספרים לא תקינים.' };
   }
 
-  function showGotoPoint(lng, lat) {
+  function updatePinTools() { $('btnClearPins').hidden = pins.length === 0; }
+  function removePin(m) { m.remove(); pins = pins.filter((x) => x !== m); updatePinTools(); }
+
+  function addPin(lng, lat, { fly = false, open = true } = {}) {
     const [x, y] = toITM(lng, lat);
     const X = Math.round(x), Y = Math.round(y);
-    if (gotoMarker) gotoMarker.remove();
+    const [ue, un] = toUTM(lng, lat);
+    const num = ++pinCount;
     const el = document.createElement('div');
     el.className = 'pin goto';
-    el.setAttribute('aria-label', 'נקודת ציון');
+    el.innerHTML = `<span>${num}</span>`;
+    el.setAttribute('aria-label', 'סימון ' + num);
     const html = `<div class="sp">
-      <h3>נקודת ציון</h3>
-      <p>12 ספרות: <b class="ltr">${X}${Y}</b></p>
+      <h3>סימון ${num}</h3>
       <p>רשת ישראל: <b class="ltr">${X} / ${Y}</b></p>
+      <p>12 ספרות: <b class="ltr">${X}${Y}</b></p>
+      <p>UTM 36N: <b class="ltr">${Math.round(ue)} / ${Math.round(un)}</b></p>
       <p>אורך/רוחב: <b class="ltr">${lat.toFixed(5)}, ${lng.toFixed(5)}</b></p>
       <p>גובה: <b class="goto-elev">…</b></p>
       <button type="button" class="sp-remove">הסרת הסימון</button>
     </div>`;
-    const popup = new maplibregl.Popup({ maxWidth: '260px', className: 'stream-popup', offset: 18 }).setHTML(html);
+    const popup = new maplibregl.Popup({ maxWidth: '270px', className: 'stream-popup', offset: 22 }).setHTML(html);
+    const m = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).setPopup(popup).addTo(map);
     popup.on('open', () => {
       const root = popup.getElement();
       const btn = root && root.querySelector('.sp-remove');
-      if (btn) btn.onclick = () => { if (gotoMarker) { gotoMarker.remove(); gotoMarker = null; } };
-      elevationAt(lng, lat).then((h) => {
-        const e = root && root.querySelector('.goto-elev');
-        if (e) e.textContent = fmt.format(h) + ' מ׳';
-      }).catch(() => {
-        const e = root && root.querySelector('.goto-elev');
-        if (e) e.textContent = 'לא זמין';
-      });
+      if (btn) btn.onclick = () => removePin(m);
+      const out = (txt) => { const e = root && root.querySelector('.goto-elev'); if (e) e.textContent = txt; };
+      elevationAt(lng, lat).then((h) => out(fmt.format(h) + ' מ׳')).catch(() => out('לא זמין'));
     });
-    gotoMarker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).setPopup(popup).addTo(map);
-    const opts = { center: [lng, lat], zoom: Math.max(map.getZoom(), 14) };
-    if (reduceMotion) map.jumpTo(opts); else map.flyTo({ ...opts, duration: 2000, essential: true });
-    map.once('moveend', () => { if (gotoMarker && !popup.isOpen()) gotoMarker.togglePopup(); });
+    pins.push(m);
+    updatePinTools();
     updateStatus({ lng, lat });
-    closeSheetOnMobile();
+    if (fly) {
+      const opts = { center: [lng, lat], zoom: Math.max(map.getZoom(), 14) };
+      if (reduceMotion) map.jumpTo(opts); else map.flyTo({ ...opts, duration: 2000, essential: true });
+      if (open) map.once('moveend', () => { if (!popup.isOpen()) m.togglePopup(); });
+      closeSheetOnMobile();
+    } else if (open) {
+      m.togglePopup();
+    }
+    return m;
   }
 
+  const COORD_HINT = 'אפשר רשת ישראל (219500 626900), UTM (729443 3623604) או אורך/רוחב (31.7767, 35.2342).';
   $('coordForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const r = parseCoordinates($('coordInput').value);
@@ -2347,10 +2378,42 @@ input[type="range"] { width: 100%; accent-color: var(--contour); margin: 6px 0 0
     const [[w, s], [ea, n]] = ISRAEL_BOUNDS;
     if (r.lng < w || r.lng > ea || r.lat < s || r.lat > n) { $('coordHint').textContent = 'הנקודה מחוץ לתחום המפה.'; $('coordHint').classList.add('err'); return; }
     $('coordHint').classList.remove('err');
-    $('coordHint').textContent = COORD_HINT;
-    showGotoPoint(r.lng, r.lat);
+    const sysName = { itm: 'רשת ישראל', utm: 'UTM', wgs: 'אורך/רוחב' }[r.sys];
+    $('coordHint').textContent = `זוהה כ־${sysName}. ` + COORD_HINT;
+    addPin(r.lng, r.lat, { fly: true });
   });
-  const COORD_HINT = 'לדוגמה: 219500626900, או 219500 626900, או 31.7767, 35.2342';
+  $('btnClearPins').addEventListener('click', () => { pins.forEach((m) => m.remove()); pins = []; pinCount = 0; updatePinTools(); });
+
+  // long press on touch screens, right-click with a mouse
+  let pressTimer = null, pressStart = null, suppressClickUntil = 0;
+  window.longPressJustHappened = () => Date.now() < suppressClickUntil;
+  const canvasEl = map.getCanvasContainer();
+  canvasEl.addEventListener('touchstart', (e) => {
+    clearTimeout(pressTimer);
+    if (e.touches.length !== 1) { pressStart = null; return; }
+    const t = e.touches[0];
+    pressStart = { x: t.clientX, y: t.clientY };
+    pressTimer = setTimeout(() => {
+      if (!pressStart) return;
+      const r = map.getCanvas().getBoundingClientRect();
+      const ll = map.unproject([pressStart.x - r.left, pressStart.y - r.top]);
+      suppressClickUntil = Date.now() + 800;
+      if (navigator.vibrate) { try { navigator.vibrate(30); } catch { /* optional */ } }
+      addPin(ll.lng, ll.lat);
+      pressStart = null;
+    }, 600);
+  }, { passive: true });
+  canvasEl.addEventListener('touchmove', (e) => {
+    if (!pressStart) return;
+    const t = e.touches[0];
+    if (e.touches.length !== 1 || Math.hypot(t.clientX - pressStart.x, t.clientY - pressStart.y) > 10) { clearTimeout(pressTimer); pressStart = null; }
+  }, { passive: true });
+  ['touchend', 'touchcancel'].forEach((ev) => canvasEl.addEventListener(ev, () => { clearTimeout(pressTimer); pressStart = null; }, { passive: true }));
+  map.on('contextmenu', (e) => {
+    if (Date.now() < suppressClickUntil) return;
+    if (e.originalEvent) e.originalEvent.preventDefault();
+    addPin(e.lngLat.lng, e.lngLat.lat);
+  });
 
   // ---------- map ready ----------
   map.on('load', () => {
